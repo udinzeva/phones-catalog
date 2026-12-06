@@ -50,4 +50,20 @@ jobs:
       - name: Run tests
         run: python manage.py test
 
+      - name: Collect static files
+        run: python manage.py collectstatic --noinput
 
+      - name: Build application
+        run: |
+          mkdir build
+          git archive HEAD | tar -xf - -C build
+          cp -r staticfiles build/
+          tar -czf phones-catalog.tar.gz -C build .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: phones-catalog
+          path: phones-catalog.tar.gz
+          retention-days: 7
+          if-no-files-found: error
