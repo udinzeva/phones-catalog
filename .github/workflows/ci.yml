@@ -67,3 +67,56 @@ jobs:
           path: phones-catalog.tar.gz
           retention-days: 7
           if-no-files-found: error
+
+    deploy:
+    needs: test
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: phones-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/phones_deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/phones_deploy ~/.ssh/known_hosts
+
+      - name: Deploy application
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          ssh -i ~/.ssh/phones_deploy \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "deploy@$VPS_HOST" "bash -s -- $GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+
+          cd ~/phones-catalog
+          git fetch origin main
+
+          if [ "$(git rev-parse origin/main)" != "$1" ]; then
+              echo "Skipping outdated deployment"
+              exit 0
+          fi
+
+          git merge --ff-only "$1"
+          test "$(git rev-parse HEAD)" = "$1"
+
+          .venv/bin/python -m pip install -r requirements.txt
+          sudo -n systemctl start phones-prepare.service
+          sudo -n systemctl restart phones.service
+
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 2 \
+            --max-time 10 http://127.0.0.1:8000/catalog/ > /dev/null
+
+          echo "Deployment successful!"
+          REMOTE
